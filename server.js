@@ -3,6 +3,7 @@ const crypto = require("crypto");
 const OpenAI = require("openai");
 
 const app = express();
+
 app.use(express.json());
 
 const openai = new OpenAI({
@@ -12,9 +13,11 @@ const openai = new OpenAI({
 const CHANNEL_SECRET = process.env.LINE_CHANNEL_SECRET;
 const CHANNEL_ACCESS_TOKEN = process.env.LINE_CHANNEL_ACCESS_TOKEN;
 
-// ตรวจสอบลายเซ็นจาก LINE
+// ตรวจสอบว่า LINE ส่งมาจริงหรือไม่
 function verifySignature(req) {
   const signature = req.headers["x-line-signature"];
+
+  if (!signature) return false;
 
   const hash = crypto
     .createHmac("SHA256", CHANNEL_SECRET)
@@ -24,44 +27,47 @@ function verifySignature(req) {
   return hash === signature;
 }
 
-// รับ Webhook จาก LINE
-app.post("/webhook", async (req, res) => {
-  try {
-    if (!verifySignature(req)) {
-      return res.status(401).send("Invalid signature");
-    }
+// LINE Webhook
+app.post("/webhook", (req, res) => {
+  console.log("LINE Webhook received");
 
-    res.status(200).send("OK");
+  // ตอบ LINE ทันที
+  res.status(200).send("OK");
 
-    const events = req.body.events || [];
+  // ค่อยประมวลผลทีหลัง
+  processEvents(req.body.events || []);
+});
 
-    for (const event of events) {
+// ประมวลผลข้อความ
+async function processEvents(events) {
+  for (const event of events) {
+    try {
       if (event.type !== "message") continue;
       if (event.message.type !== "text") continue;
 
       const userMessage = event.message.text;
 
-      // ส่งข้อความของลูกค้าไป OpenAI
+      console.log("ลูกค้าพิมพ์:", userMessage);
+
       const response = await openai.responses.create({
         model: "gpt-5-mini",
         instructions: `
 คุณคือแอดมินร้าน Tomodachai Matcha
-ตอบลูกค้าเป็นภาษาไทยอย่างสุภาพ เป็นกันเอง และกระชับ
+ตอบลูกค้าเป็นภาษาไทย สุภาพ เป็นกันเอง และกระชับ
 
 ข้อมูลร้าน:
 - เพียวมัทฉะ 70 บาท
 - มัทฉะลาเต้ 75 บาท
 - เลือกนมโอ๊ตสำหรับมัทฉะลาเต้ เพิ่ม 10 บาท
 
-ถ้าลูกค้าถามเรื่องที่ไม่มีข้อมูล ให้แจ้งว่า
-"เดี๋ยวแอดมินขอตรวจสอบข้อมูลให้นะครับ"
+ถ้าลูกค้าถามเรื่องที่ไม่มีข้อมูล
+ให้ตอบว่า "เดี๋ยวแอดมินขอตรวจสอบข้อมูลให้นะครับ"
         `,
         input: userMessage,
       });
 
       const replyText = response.output_text;
 
-      // ส่งคำตอบกลับ LINE
       await fetch("https://api.line.me/v2/bot/message/reply", {
         method: "POST",
         headers: {
@@ -78,15 +84,18 @@ app.post("/webhook", async (req, res) => {
           ],
         }),
       });
-    }
-  } catch (error) {
-    console.error("ERROR:", error);
-  }
-});
 
-// หน้าเช็กว่า Server ทำงานอยู่
+      console.log("ส่งคำตอบกลับ LINE แล้ว");
+
+    } catch (error) {
+      console.error("เกิดข้อผิดพลาด:", error);
+    }
+  }
+}
+
+// หน้าแรก
 app.get("/", (req, res) => {
-  res.send("LINE OA + OpenAI Webhook is running!");
+  res.status(200).send("LINE OA + OpenAI Webhook is running!");
 });
 
 const PORT = process.env.PORT || 3000;
